@@ -2,6 +2,7 @@ import gradio as gr
 import shutil
 from pathlib import Path
 import uuid
+import sys
 
 from full_body_detector import validate_full_body_image
 from size_analyzer import analyze_clothing_size
@@ -32,7 +33,7 @@ def save_uploaded_image(image) -> str:
 
 def step1_detect(image, gender: str, height: str, weight: str, age: str):
     if image is None:
-        return "❌ 请先上传您的全身照片", None, None
+        return "❌ 请先上传您的全身照片", None
     
     try:
         image_path = save_uploaded_image(image)
@@ -65,33 +66,44 @@ def step1_detect(image, gender: str, height: str, weight: str, age: str):
                 pass
         
         if is_full_body:
-            return message, image_path, user_info
+            return message, {"image_path": image_path, "user_info": user_info}
         else:
-            return message, None, None
+            return message, None
             
     except Exception as e:
-        return f"❌ 检测过程中出现错误：{str(e)}", None, None
+        return f"❌ 检测过程中出现错误：{str(e)}", None
 
 
-def step2_analyze(image_path, user_info):
-    if image_path is None:
+def step2_analyze(session_data):
+    if session_data is None:
         return "❌ 请先通过全身照检测"
     
     try:
+        image_path = session_data.get("image_path")
+        user_info = session_data.get("user_info", {})
+        
+        if image_path is None:
+            return "❌ 未找到图片路径"
+        
         result, formatted = analyze_clothing_size(image_path, user_info)
         return formatted
     except Exception as e:
         return f"❌ 尺码分析失败：{str(e)}"
 
 
-def step3_tryon(image_path, clothing_input: str):
-    if image_path is None:
+def step3_tryon(session_data, clothing_input: str):
+    if session_data is None:
         return "❌ 请先上传全身照"
     
     if not clothing_input or not clothing_input.strip():
         return "❌ 请输入衣服描述或链接"
     
     try:
+        image_path = session_data.get("image_path")
+        
+        if image_path is None:
+            return "❌ 未找到图片路径"
+        
         result, formatted, clothing_info = generate_virtual_tryon(
             person_image_path=image_path,
             clothing_input=clothing_input,
@@ -130,8 +142,7 @@ def step3_tryon(image_path, clothing_input: str):
 
 def create_ui():
     with gr.Blocks(title="AI 虚拟试穿系统", theme=gr.themes.Soft()) as demo:
-        saved_image_path = gr.State(None)
-        saved_user_info = gr.State({})
+        session_data = gr.State(None)
         
         gr.Markdown(
             """
@@ -235,47 +246,34 @@ def create_ui():
             2. **检测验证**：在「步骤 1」中点击「检测全身照」按钮验证照片
             3. **尺码分析**：检测通过后，在「步骤 2」中点击「开始分析尺码」获取推荐
             4. **虚拟试穿**：在「步骤 3」中输入衣服描述或电商链接，点击生成试穿效果
-            
-            ### 🔧 支持的国产大模型
-            
-            - **通义千问 (阿里云)** - 推荐，支持视觉分析
-            - **智谱 AI** - 支持视觉分析
-            - **文心一言 (百度)**
-            - **星火大模型 (科大讯飞)**
-            
-            ### ⚠️ 注意事项
-            
-            - 请确保上传的是真实的全身照
-            - 尺码分析仅供参考，实际请以商品尺码表为准
-            - 虚拟试穿效果为 AI 生成的描述，可能与实际效果有差异
             """
         )
         
         def on_detect(image, gender, height, weight, age):
-            message, img_path, user_info = step1_detect(image, gender, height, weight, age)
-            return message, img_path, user_info
+            message, data = step1_detect(image, gender, height, weight, age)
+            return message, data
         
         detect_btn.click(
             fn=on_detect,
             inputs=[image_input, gender_input, height_input, weight_input, age_input],
-            outputs=[detect_result, saved_image_path, saved_user_info]
+            outputs=[detect_result, session_data]
         )
         
-        def on_analyze(img_path, user_info):
-            return step2_analyze(img_path, user_info)
+        def on_analyze(data):
+            return step2_analyze(data)
         
         analyze_btn.click(
             fn=on_analyze,
-            inputs=[saved_image_path, saved_user_info],
+            inputs=[session_data],
             outputs=[size_result]
         )
         
-        def on_tryon(img_path, clothing_text):
-            return step3_tryon(img_path, clothing_text)
+        def on_tryon(data, text):
+            return step3_tryon(data, text)
         
         tryon_btn.click(
             fn=on_tryon,
-            inputs=[saved_image_path, clothing_input],
+            inputs=[session_data, clothing_input],
             outputs=[tryon_result]
         )
     
@@ -283,13 +281,55 @@ def create_ui():
 
 
 def main():
-    demo = create_ui()
-    demo.launch(
-        server_name="127.0.0.1",
-        server_port=7860,
-        share=False,
-        show_error=True
-    )
+    print("=" * 60)
+    print("🚀 正在启动 AI 虚拟试穿系统...")
+    print("=" * 60)
+    
+    try:
+        demo = create_ui()
+        
+        print("\n📋 系统配置：")
+        print(f"   - 默认模型提供商：{config.DEFAULT_MODEL_PROVIDER}")
+        print(f"   - 输出目录：{config.OUTPUT_DIR}")
+        print(f"   - 临时目录：{config.TEMP_DIR}")
+        
+        print("\n🌐 正在启动 Web 服务器...")
+        print("   请稍候，这可能需要几秒钟...\n")
+        
+        try:
+            demo.launch(
+                server_name="0.0.0.0",
+                server_port=7860,
+                share=True,
+                show_error=True,
+                quiet=False
+            )
+        except Exception as e1:
+            print(f"⚠️  标准启动失败，尝试备用方式: {e1}")
+            try:
+                demo.launch(
+                    server_name="127.0.0.1",
+                    server_port=7860,
+                    share=True,
+                    show_error=True
+                )
+            except Exception as e2:
+                print(f"⚠️  本地启动失败，尝试创建公开链接: {e2}")
+                demo.launch(
+                    share=True,
+                    show_error=True
+                )
+                
+    except KeyboardInterrupt:
+        print("\n👋 用户中断，正在退出...")
+        sys.exit(0)
+    except Exception as e:
+        print(f"\n❌ 启动失败: {e}")
+        print("\n💡 建议：")
+        print("   1. 尝试在干净的虚拟环境中运行")
+        print("   2. 检查依赖是否正确安装")
+        print("   3. 或使用命令行版本：python cli_demo.py")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
