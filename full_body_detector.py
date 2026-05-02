@@ -125,9 +125,54 @@ class FullBodyDetector:
                 result["message"] = f"❌ AI 分析结果无法解析，请重试。\n\n原始响应：{response[:500]}"
                 result["details"]["raw_response"] = response
             
-        except Exception as e:
-            result["message"] = f"检测过程中出现错误：{str(e)}"
+        except ConnectionError as e:
+            result["message"] = (
+                f"❌ 网络连接错误：无法连接到 AI 服务器\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 可能的解决方案：\n"
+                f"1. 检查您的网络连接是否正常\n"
+                f"2. 检查防火墙或代理设置\n"
+                f"3. 稍后重试（网络可能暂时不稳定）\n"
+                f"4. 检查您的 API 密钥是否正确配置"
+            )
             result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "connection"
+        
+        except TimeoutError as e:
+            result["message"] = (
+                f"❌ 请求超时：AI 服务器响应太慢\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 可能的解决方案：\n"
+                f"1. 稍后重试（服务器可能繁忙）\n"
+                f"2. 检查您的网络速度\n"
+                f"3. 减少图片大小后再试"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "timeout"
+        
+        except PermissionError as e:
+            result["message"] = (
+                f"❌ API 密钥无效：无法访问 AI 服务\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 可能的解决方案：\n"
+                f"1. 检查您的通义千问 API 密钥是否正确\n"
+                f"2. 在阿里云控制台查看 API 密钥状态\n"
+                f"3. 确保账户有足够的余额"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "permission"
+        
+        except Exception as e:
+            result["message"] = (
+                f"❌ 检测过程中出现错误\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 建议：\n"
+                f"1. 稍后重试\n"
+                f"2. 检查图片格式是否支持（JPG、PNG、WebP）\n"
+                f"3. 检查图片文件是否损坏"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "unknown"
         
         return result
 
