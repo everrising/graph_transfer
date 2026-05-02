@@ -8,7 +8,7 @@
 - 📏 **AI 尺码分析**：基于大模型视觉能力分析用户体型，推荐合适的服装尺码
 - 👕 **虚拟试穿**：输入衣服描述或电商链接，AI 生成试穿效果描述
 - 🔧 **多模型支持**：支持多种国产大模型 API（通义千问、智谱 AI、文心一言、星火大模型）
-- 🖥️ **友好界面**：基于 Gradio 的现代化 Web 界面
+- 🖥️ **多种界面**：提供 Web 界面和命令行界面两种使用方式
 
 ## 📁 项目结构
 
@@ -23,6 +23,7 @@ graph_transfer/
 │   ├── xinghuo_client.py       # 星火大模型客户端
 │   └── zhipu_client.py         # 智谱 AI 客户端
 ├── app.py                       # Gradio Web 应用主程序
+├── cli_demo.py                  # 命令行版本
 ├── config.py                    # 配置文件
 ├── full_body_detector.py        # 全身照检测模块
 ├── size_analyzer.py             # AI 尺码分析模块
@@ -34,10 +35,12 @@ graph_transfer/
 
 ## 🚀 快速开始
 
-### 1. 环境准备
+### 1. 环境准备（推荐使用干净的虚拟环境）
+
+由于某些环境可能存在依赖冲突，**强烈建议**在干净的虚拟环境中运行：
 
 ```bash
-# 创建虚拟环境
+# 创建新的虚拟环境
 python -m venv venv
 
 # 激活虚拟环境
@@ -45,6 +48,9 @@ python -m venv venv
 venv\Scripts\activate
 # Linux/Mac:
 source venv/bin/activate
+
+# 升级 pip
+python -m pip install --upgrade pip
 
 # 安装依赖
 pip install -r requirements.txt
@@ -64,7 +70,7 @@ copy .env.example .env
 # 选择默认模型提供商 (qwen, zhipu, wenxin, xinghuo)
 DEFAULT_MODEL_PROVIDER=qwen
 
-# 通义千问 (阿里云) - 推荐
+# 通义千问 (阿里云) - 推荐，视觉分析支持最好
 QWEN_API_KEY=your_qwen_api_key_here
 QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 QWEN_VISION_MODEL=qwen-vl-max
@@ -86,12 +92,12 @@ XINGHUO_API_SECRET=your_xinghuo_api_secret_here
 
 ### 3. 获取 API 密钥
 
-#### 通义千问（推荐）
+#### 通义千问（推荐，免费额度最多）
 
 1. 访问 [阿里云灵积](https://dashscope.console.aliyun.com/)
-2. 开通 DashScope 服务
-3. 生成 API-KEY
-4. 在 `QWEN_VISION_MODEL` 中选择视觉模型（如 `qwen-vl-max`）
+2. 开通 DashScope 服务（新用户有免费额度）
+3. 在「API-KEY 管理」中生成 API-KEY
+4. 将密钥填入 `.env` 的 `QWEN_API_KEY`
 
 #### 智谱 AI
 
@@ -106,67 +112,166 @@ XINGHUO_API_SECRET=your_xinghuo_api_secret_here
 
 ### 4. 运行程序
 
+提供两种运行方式：
+
+#### 方式一：Web 界面（推荐）
+
 ```bash
 python app.py
 ```
 
-程序启动后，访问浏览器显示的地址（通常是 `http://localhost:7860`）
+程序启动后会显示访问地址（如 `http://127.0.0.1:7860` 或公开链接），在浏览器中打开即可使用。
+
+#### 方式二：命令行界面
+
+如果 Web 界面启动遇到问题（如依赖冲突），可以使用命令行版本：
+
+```bash
+python cli_demo.py
+```
+
+命令行版本完全独立，不依赖 Gradio，适合各种环境。
 
 ## 📖 使用指南
 
-### 第一步：上传并检测照片
+### Web 界面使用流程
 
-1. 点击上传按钮，选择您的全身照片
+#### 第一步：上传并检测照片
+
+1. 在「步骤 1」标签页中点击上传按钮，选择您的全身照片
 2. （可选）填写性别、身高、体重、年龄等信息，帮助 AI 更准确分析
 3. 点击「🔍 检测全身照」按钮
 4. 系统会自动检测照片是否为全身照：
    - ✅ **通过**：照片包含从头到脚的完整身体
    - ❌ **不通过**：请重新上传包含完整身体的照片
 
-### 第二步：AI 尺码分析
+#### 第二步：AI 尺码分析
 
-1. 通过全身照检测后，「🧠 开始分析尺码」按钮会显示
-2. 点击按钮，AI 将分析您的照片并推荐合适的尺码
-3. 分析结果包括：
+1. 通过全身照检测后，切换到「步骤 2」标签页
+2. 点击「🧠 开始分析尺码」按钮
+3. AI 将分析您的照片并推荐合适的尺码
+4. 分析结果包括：
    - 推荐尺码（如 M、L、XL）
    - 估计的身高体重范围
    - 体型分析
    - 多国尺码对照表
    - 穿衣搭配建议
 
-### 第三步：虚拟试穿
+#### 第三步：虚拟试穿
 
-1. 在「衣服描述或链接」输入框中输入：
+1. 切换到「步骤 3」标签页
+2. 在「衣服描述或链接」输入框中输入：
    - **文字描述**：如「一件蓝色休闲衬衫」、「黑色修身西装」
    - **电商链接**：粘贴淘宝、京东等商品链接
-2. 点击「✨ 生成虚拟试穿效果」按钮
-3. AI 将生成试穿效果描述，包括：
+3. 点击「✨ 生成虚拟试穿效果」按钮
+4. AI 将生成试穿效果描述，包括：
    - 整体评分（1-10 分）
    - 尺码合身度判断
    - 风格匹配度
    - 详细的视觉效果描述
    - 搭配建议
 
+### 命令行界面使用流程
+
+运行 `python cli_demo.py` 后，按照菜单提示操作：
+
+```
+===============================================================
+📍 主菜单
+===============================================================
+  1. 全身照检测
+  2. AI 尺码分析
+  3. 虚拟试穿
+  4. 完整流程（检测 → 分析 → 试穿）
+  5. 查看配置信息
+  0. 退出程序
+===============================================================
+
+🎯 请选择操作 (0-5): 
+```
+
+- **选择 4**：可以一键完成完整流程
+- **选择 5**：查看 API 密钥配置状态
+
 ## 🛠️ 技术栈
 
-- **界面框架**：Gradio
+- **界面框架**：Gradio（Web 界面）
 - **姿态检测**：MediaPipe Pose
 - **图像处理**：OpenCV、Pillow
 - **HTTP 请求**：Requests
+- **环境变量**：python-dotenv
+- **JWT 认证**：pyjwt（智谱 AI）
 - **大模型 API**：
-  - 通义千问（阿里云）
-  - 智谱 AI
-  - 文心一言（百度）
-  - 星火大模型（科大讯飞）
+  - 通义千问（阿里云）- OpenAI 兼容 API
+  - 智谱 AI - JWT 认证
+  - 文心一言（百度）- OAuth 认证
+  - 星火大模型（科大讯飞）- 签名认证
 
-## ⚠️ 注意事项
+## ⚠️ 常见问题
 
-1. **照片质量**：请上传清晰的全身照，确保从头到脚都在照片中
-2. **API 费用**：使用大模型 API 可能会产生费用，请参考各平台定价
-3. **结果仅供参考**：
-   - 尺码分析基于 AI 视觉推断，实际请以商品尺码表为准
-   - 虚拟试穿效果为文字描述，非真实图像生成
-4. **隐私保护**：本程序不会存储您的照片，所有处理均在本地或通过加密的 API 调用进行
+### 问题 1：Gradio 启动失败
+
+**错误信息**：
+- `TypeError: unhashable type: 'dict'`
+- `ValueError: When localhost is not accessible`
+
+**原因**：当前环境存在依赖冲突（如 Anaconda 预装库与项目依赖冲突）
+
+**解决方案**：
+
+1. **使用命令行版本**（最简单）：
+   ```bash
+   python cli_demo.py
+   ```
+
+2. **创建干净的虚拟环境**：
+   ```bash
+   python -m venv venv
+   venv\Scripts\activate
+   pip install -r requirements.txt
+   python app.py
+   ```
+
+3. **检查代理设置**：
+   如果使用代理，请确保 `localhost` 或 `127.0.0.1` 在代理例外列表中。
+
+### 问题 2：API 调用失败
+
+**错误信息**：API 密钥无效、模型不支持等
+
+**解决方案**：
+
+1. 检查 `.env` 中的 API 密钥是否正确
+2. 确认选择的模型提供商是否支持视觉分析：
+   - ✅ 通义千问：支持 `qwen-vl-max` 视觉模型
+   - ✅ 智谱 AI：支持 `glm-4v` 视觉模型
+   - ⚠️ 文心一言/星火：当前版本主要支持文本
+3. 检查账户余额或免费额度是否已用完
+
+### 问题 3：照片检测失败
+
+**错误信息**：检测不到全身
+
+**解决方案**：
+
+1. 确保照片清晰，光线充足
+2. 确保照片包含**从头到脚**的完整身体
+3. 照片中人物应该是站立姿势
+4. 尽量避免遮挡（如帽子、口罩遮挡面部，或裤子遮挡脚踝）
+
+### 问题 4：依赖安装失败
+
+**解决方案**：
+
+1. 升级 pip：
+   ```bash
+   python -m pip install --upgrade pip
+   ```
+
+2. 使用国内镜像源：
+   ```bash
+   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+   ```
 
 ## 🔧 高级配置
 
@@ -175,17 +280,32 @@ python app.py
 编辑 `config.py` 中的 `FULL_BODY_THRESHOLD`：
 
 ```python
-FULL_BODY_THRESHOLD = 0.7  # 身体高度占比阈值
+FULL_BODY_THRESHOLD = 0.7  # 身体高度占比阈值，0.0-1.0
 ```
+
+- 提高阈值：更严格，要求身体占比更大
+- 降低阈值：更宽松，更容易通过检测
 
 ### 切换默认模型
 
 修改 `.env` 中的 `DEFAULT_MODEL_PROVIDER`：
 
 ```env
-DEFAULT_MODEL_PROVIDER=qwen    # 通义千问
+DEFAULT_MODEL_PROVIDER=qwen    # 通义千问（推荐）
 # 或
 DEFAULT_MODEL_PROVIDER=zhipu   # 智谱 AI
+```
+
+### 自定义模型参数
+
+编辑 `.env` 可以修改模型参数：
+
+```env
+# 通义千问视觉模型
+QWEN_VISION_MODEL=qwen-vl-max  # 或 qwen-vl-plus
+
+# 文本模型
+QWEN_TEXT_MODEL=qwen-plus       # 或 qwen-max, qwen-turbo
 ```
 
 ## 📝 开发计划
@@ -195,6 +315,8 @@ DEFAULT_MODEL_PROVIDER=zhipu   # 智谱 AI
 - [ ] 支持历史记录保存
 - [ ] 添加批量处理功能
 - [ ] 支持更多电商平台链接解析
+- [ ] 添加视频演示和示例
+- [ ] 制作 Docker 镜像方便部署
 
 ## 🤝 贡献指南
 
