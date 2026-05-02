@@ -154,8 +154,12 @@ class FullBodyDetector:
         return result
     
     def __del__(self):
-        if self.pose is not None:
-            self.pose.close()
+        try:
+            pose = getattr(self, 'pose', None)
+            if pose is not None:
+                pose.close()
+        except Exception:
+            pass
 
 
 def validate_full_body_image(image_path: str) -> Tuple[bool, str, Dict[str, Any]]:
