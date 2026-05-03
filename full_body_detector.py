@@ -1,100 +1,56 @@
-import cv2
-import numpy as np
 from typing import Tuple, Optional, Dict, Any
 from pathlib import Path
-import mediapipe as mp
-from PIL import Image
+import json
+import re
 
+from ai_clients import AIClientFactory, BaseAIClient
 from config import config
 
 
+FULL_BODY_DETECT_SYSTEM_PROMPT = """你是一位专业的照片审核员。你的任务是判断一张照片是否是完整的全身照。
+
+什么是完整的全身照：
+1. 照片中清晰可见人物的从头到脚
+2. 头部（包括脸部）完全可见
+3. 躯干（肩膀、胸部、腰部、臀部）完全可见
+4. 腿部（大腿、小腿、脚踝/脚部）完全可见
+5. 人物在照片中的比例合适，身体占据照片的主要部分
+
+什么不是完整的全身照：
+- 只有上半身（没有腿）
+- 只有下半身（没有头）
+- 头部被裁剪
+- 脚部被裁剪
+- 人物距离太远，无法看清细节
+- 多人合影（需要单人照）
+
+请以 JSON 格式输出你的判断结果：
+{
+    "is_full_body": true/false,
+    "confidence": 0.0-1.0,
+    "reason": "详细说明为什么是或不是全身照",
+    "missing_parts": ["缺失的身体部位列表，如果是全身照则为空数组"],
+    "suggestions": ["如果不是全身照，给出改进建议"]
+}
+"""
+
+
 class FullBodyDetector:
-    KEY_POINTS = {
-        "NOSE": 0,
-        "LEFT_SHOULDER": 11,
-        "RIGHT_SHOULDER": 12,
-        "LEFT_HIP": 23,
-        "RIGHT_HIP": 24,
-        "LEFT_KNEE": 25,
-        "RIGHT_KNEE": 26,
-        "LEFT_ANKLE": 27,
-        "RIGHT_ANKLE": 28,
-    }
+    def __init__(self, ai_client: Optional[BaseAIClient] = None):
+        self.ai_client = ai_client or AIClientFactory.create_client_with_visual()
     
-    REQUIRED_POINTS = [
-        "NOSE",
-        "LEFT_SHOULDER", "RIGHT_SHOULDER",
-        "LEFT_HIP", "RIGHT_HIP",
-        "LEFT_KNEE", "RIGHT_KNEE",
-        "LEFT_ANKLE", "RIGHT_ANKLE"
-    ]
-    
-    def __init__(self, min_detection_confidence: float = 0.5):
-        self.min_detection_confidence = min_detection_confidence
-        self.mp_pose = mp.solutions.pose
-        self.pose = None
-    
-    def _init_pose(self):
-        if self.pose is None:
-            self.pose = self.mp_pose.Pose(
-                static_image_mode=True,
-                min_detection_confidence=self.min_detection_confidence,
-                min_tracking_confidence=0.5
-            )
-    
-    def _load_image(self, image_path: str) -> np.ndarray:
-        img = Image.open(image_path)
-        if img.mode != 'RGB':
-            img = img.convert('RGB')
-        return np.array(img)
-    
-    def _detect_pose(self, image: np.ndarray) -> Optional[Any]:
-        self._init_pose()
+    def _parse_json_response(self, response: str) -> Optional[Dict[str, Any]]:
+        json_match = re.search(r'\{[\s\S]*\}', response)
+        if json_match:
+            try:
+                return json.loads(json_match.group())
+            except json.JSONDecodeError:
+                pass
         
-        image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB) if len(image.shape) == 3 and image.shape[2] == 3 else image
-        results = self.pose.process(image_rgb)
-        
-        return results
-    
-    def _check_visibility(self, landmarks) -> Tuple[bool, Dict[str, float]]:
-        visibility_scores = {}
-        
-        for point_name in self.REQUIRED_POINTS:
-            point_idx = self.KEY_POINTS[point_name]
-            landmark = landmarks.landmark[point_idx]
-            visibility = landmark.visibility
-            visibility_scores[point_name] = visibility
-        
-        all_visible = all(
-            visibility_scores[point] >= 0.5 
-            for point in self.REQUIRED_POINTS
-        )
-        
-        return all_visible, visibility_scores
-    
-    def _check_full_body_proportion(self, landmarks, image_height: int) -> Tuple[bool, Dict[str, Any]]:
-        nose_y = landmarks.landmark[self.KEY_POINTS["NOSE"]].y
-        left_ankle_y = landmarks.landmark[self.KEY_POINTS["LEFT_ANKLE"]].y
-        right_ankle_y = landmarks.landmark[self.KEY_POINTS["RIGHT_ANKLE"]].y
-        
-        ankle_y = max(left_ankle_y, right_ankle_y)
-        
-        body_height_ratio = ankle_y - nose_y
-        
-        nose_rel_y = nose_y
-        ankle_rel_y = ankle_y
-        
-        proportion_ok = body_height_ratio >= config.FULL_BODY_THRESHOLD
-        
-        analysis = {
-            "body_height_ratio": body_height_ratio,
-            "nose_relative_y": nose_rel_y,
-            "ankle_relative_y": ankle_rel_y,
-            "threshold": config.FULL_BODY_THRESHOLD,
-            "proportion_ok": proportion_ok
-        }
-        
-        return proportion_ok, analysis
+        try:
+            return json.loads(response)
+        except json.JSONDecodeError:
+            return None
     
     def detect(self, image_path: str) -> Dict[str, Any]:
         result = {
@@ -105,57 +61,120 @@ class FullBodyDetector:
         }
         
         try:
-            image = self._load_image(image_path)
-            h, w = image.shape[:2]
+            prompt = """请仔细分析这张照片，判断是否是完整的全身照。
+
+请检查以下内容：
+1. 头部（脸部）是否完整可见？
+2. 肩膀和躯干是否完整可见？
+3. 腿部（大腿、小腿）是否完整可见？
+4. 脚踝或脚部是否可见？
+5. 人物是否是单人照？
+6. 人物在照片中的比例是否合适？
+
+请以 JSON 格式输出你的判断结果：
+{
+    "is_full_body": true/false,
+    "confidence": 0.0-1.0,
+    "reason": "详细说明判断理由",
+    "missing_parts": ["缺失的部位"],
+    "suggestions": ["改进建议"]
+}"""
             
-            pose_results = self._detect_pose(image)
+            response = self.ai_client.analyze_image(
+                image_path=image_path,
+                prompt=prompt,
+                system_prompt=FULL_BODY_DETECT_SYSTEM_PROMPT
+            )
             
-            if not pose_results.pose_landmarks:
-                result["message"] = "未能检测到人体，请确保照片中有人物"
-                return result
+            parsed = self._parse_json_response(response)
             
-            landmarks = pose_results.pose_landmarks
-            
-            all_visible, visibility_scores = self._check_visibility(landmarks)
-            
-            if not all_visible:
-                missing_points = [
-                    point for point in self.REQUIRED_POINTS
-                    if visibility_scores[point] < 0.5
-                ]
-                result["message"] = f"检测不完整，缺少关键部位：{', '.join(missing_points)}。请确保照片包含从头到脚的完整身体。"
-                result["details"]["visibility_scores"] = visibility_scores
-                return result
-            
-            proportion_ok, analysis = self._check_full_body_proportion(landmarks, h)
-            
-            avg_visibility = sum(visibility_scores.values()) / len(visibility_scores)
-            
-            if proportion_ok:
-                result["is_full_body"] = True
-                result["confidence"] = avg_visibility
-                result["message"] = "✅ 检测通过：这是一张完整的全身照"
+            if parsed:
+                is_full_body = parsed.get("is_full_body", False)
+                confidence = parsed.get("confidence", 0.5)
+                reason = parsed.get("reason", "")
+                missing_parts = parsed.get("missing_parts", [])
+                suggestions = parsed.get("suggestions", [])
+                
+                result["details"]["ai_analysis"] = parsed
+                result["details"]["raw_response"] = response
+                
+                if is_full_body:
+                    result["is_full_body"] = True
+                    result["confidence"] = confidence
+                    result["message"] = f"✅ 检测通过：这是一张完整的全身照\n\n分析结果：{reason}"
+                else:
+                    result["is_full_body"] = False
+                    result["confidence"] = 0.0
+                    
+                    message_parts = ["❌ 检测不通过：这不是一张完整的全身照"]
+                    message_parts.append(f"\n分析结果：{reason}")
+                    
+                    if missing_parts:
+                        message_parts.append(f"\n检测到缺失的部位：{', '.join(missing_parts)}")
+                    
+                    if suggestions:
+                        message_parts.append("\n建议：")
+                        for i, suggestion in enumerate(suggestions, 1):
+                            message_parts.append(f"   {i}. {suggestion}")
+                    
+                    message_parts.append("\n请上传一张包含从头到脚完整身体的单人照。")
+                    
+                    result["message"] = "\n".join(message_parts)
             else:
                 result["is_full_body"] = False
-                result["confidence"] = 0.0
-                result["message"] = (
-                    f"❌ 检测不通过：照片中人物比例不符合全身照要求。\n"
-                    f"检测到的身体高度占比: {analysis['body_height_ratio']:.2%}\n"
-                    f"要求的最小占比: {analysis['threshold']:.0%}\n"
-                    f"建议：请上传一张包含从头到脚完整身体的照片"
-                )
+                result["message"] = f"❌ AI 分析结果无法解析，请重试。\n\n原始响应：{response[:500]}"
+                result["details"]["raw_response"] = response
             
-            result["details"]["visibility_scores"] = visibility_scores
-            result["details"]["proportion_analysis"] = analysis
-            
+        except ConnectionError as e:
+            result["message"] = (
+                f"❌ 网络连接错误：无法连接到 AI 服务器\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 可能的解决方案：\n"
+                f"1. 检查您的网络连接是否正常\n"
+                f"2. 检查防火墙或代理设置\n"
+                f"3. 稍后重试（网络可能暂时不稳定）\n"
+                f"4. 检查您的 API 密钥是否正确配置"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "connection"
+        
+        except TimeoutError as e:
+            result["message"] = (
+                f"❌ 请求超时：AI 服务器响应太慢\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 可能的解决方案：\n"
+                f"1. 稍后重试（服务器可能繁忙）\n"
+                f"2. 检查您的网络速度\n"
+                f"3. 减少图片大小后再试"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "timeout"
+        
+        except PermissionError as e:
+            result["message"] = (
+                f"❌ API 密钥无效：无法访问 AI 服务\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 可能的解决方案：\n"
+                f"1. 检查您的通义千问 API 密钥是否正确\n"
+                f"2. 在阿里云控制台查看 API 密钥状态\n"
+                f"3. 确保账户有足够的余额"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "permission"
+        
         except Exception as e:
-            result["message"] = f"检测过程中出现错误：{str(e)}"
+            result["message"] = (
+                f"❌ 检测过程中出现错误\n\n"
+                f"错误详情：{str(e)}\n\n"
+                f"💡 建议：\n"
+                f"1. 稍后重试\n"
+                f"2. 检查图片格式是否支持（JPG、PNG、WebP）\n"
+                f"3. 检查图片文件是否损坏"
+            )
+            result["details"]["error"] = str(e)
+            result["details"]["error_type"] = "unknown"
         
         return result
-    
-    def __del__(self):
-        if self.pose is not None:
-            self.pose.close()
 
 
 def validate_full_body_image(image_path: str) -> Tuple[bool, str, Dict[str, Any]]:
