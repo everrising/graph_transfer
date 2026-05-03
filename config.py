@@ -19,6 +19,19 @@ class Config:
     ZHIPU_API_KEY = os.getenv("ZHIPU_API_KEY", "")
     ZHIPU_BASE_URL = os.getenv("ZHIPU_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
     
+    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    DALL_E_MODEL = os.getenv("DALL_E_MODEL", "dall-e-3")
+    
+    STABILITY_API_KEY = os.getenv("STABILITY_API_KEY", "")
+    STABILITY_BASE_URL = os.getenv("STABILITY_BASE_URL", "https://api.stability.ai")
+    
+    QWEN_IMAGE_MODEL = os.getenv("QWEN_IMAGE_MODEL", "wanx-v1")
+    
+    DEFAULT_IMAGE_PROVIDER = os.getenv("DEFAULT_IMAGE_PROVIDER", "openai")
+    
+    ENABLE_IMAGE_GENERATION = os.getenv("ENABLE_IMAGE_GENERATION", "false").lower() == "true"
+    
     DEFAULT_MODEL_PROVIDER = os.getenv("DEFAULT_MODEL_PROVIDER", "qwen")
     
     FULL_BODY_THRESHOLD = 0.7

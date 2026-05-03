@@ -1,4 +1,4 @@
-from flask import Flask, render_template_string, request, jsonify, redirect, url_for, session
+from flask import Flask, render_template_string, request, jsonify, redirect, url_for, session, send_from_directory
 from werkzeug.utils import secure_filename
 import os
 import uuid
@@ -8,7 +8,7 @@ import base64
 
 from full_body_detector import validate_full_body_image
 from size_analyzer import analyze_clothing_size
-from tryon_generator import generate_virtual_tryon
+from tryon_generator import generate_virtual_tryon, TryOnGenerator
 from clothing_recommender import recommend_clothing
 from config import config
 
@@ -18,9 +18,22 @@ app.secret_key = 'ai_virtual_tryon_secret_key_2024'
 UPLOAD_FOLDER = Path('uploads')
 UPLOAD_FOLDER.mkdir(exist_ok=True)
 
+OUTPUT_FOLDER = Path('output')
+OUTPUT_FOLDER.mkdir(exist_ok=True)
+
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp', 'bmp'}
 
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
+
+
+@app.route('/output/<filename>')
+def serve_output(filename):
+    return send_from_directory(OUTPUT_FOLDER, filename)
+
+
+@app.route('/uploads/<filename>')
+def serve_upload(filename):
+    return send_from_directory(UPLOAD_FOLDER, filename)
 
 
 def allowed_file(filename):
@@ -834,15 +847,37 @@ HTML_TEMPLATE = """
             document.getElementById(stepId + 'Loading').classList.add('hidden');
         }
         
-        function showResult(stepId, success, title, content) {
+        function showResult(stepId, success, title, content, imageUrl = null, originalImageUrl = null) {
             const resultDiv = document.getElementById(stepId + 'Result');
             if (!resultDiv) return;
             const icon = success ? '✅' : '❌';
             const resultClass = success ? 'success' : 'error';
+            
+            let imageHtml = '';
+            if (imageUrl) {
+                imageHtml = `
+                    <div style="margin-top: 20px; padding-top: 20px; border-top: 2px solid #e5e7eb;">
+                        <h4 style="color: #374151; margin-bottom: 15px;">🖼️ 试穿效果对比</h4>
+                        <div class="image-preview-container">
+                            <div class="image-preview-box">
+                                <h4>原始照片</h4>
+                                <img src="${originalImageUrl || imageBase64}" alt="原始照片" style="max-width: 100%; border-radius: 10px; box-shadow: 0 5px 20px rgba(0,0,0,0.1);">
+                            </div>
+                            <div class="comparison-arrow">➡️</div>
+                            <div class="image-preview-box">
+                                <h4>试穿效果</h4>
+                                <img src="${imageUrl}" alt="试穿效果" style="max-width: 100%; border-radius: 10px; box-shadow: 0 5px 20px rgba(0,0,0,0.1);">
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }
+            
             resultDiv.innerHTML = `
                 <div class="result-box ${resultClass}">
                     <h3>${icon} ${title}</h3>
                     <div class="result-content">${content}</div>
+                    ${imageHtml}
                 </div>
             `;
             return success;
@@ -1138,7 +1173,22 @@ HTML_TEMPLATE = """
                 document.getElementById('tryonBtn').disabled = false;
                 
                 if (result.success) {
-                    showResult('step3', true, '生成完成', result.formatted);
+                    let imageUrl = null;
+                    if (result.generated_image_base64) {
+                        imageUrl = 'data:image/png;base64,' + result.generated_image_base64;
+                    } else if (result.generated_image_url) {
+                        imageUrl = result.generated_image_url;
+                    }
+                    
+                    showResult('step3', true, '生成完成', result.formatted, imageUrl);
+                    
+                    if (imageUrl) {
+                        console.log('生成的图片 URL:', imageUrl);
+                    }
+                    
+                    if (result.image_generation_message && !imageUrl) {
+                        console.log('图像生成信息:', result.image_generation_message);
+                    }
                 } else {
                     showResult('step3', false, '生成失败', result.error || '未知错误');
                 }
@@ -1278,11 +1328,24 @@ def tryon():
             size_analysis=None
         )
         
+        generated_image_path = result.get('generated_image_path', '')
+        generated_image_base64 = ''
+        generated_image_url = ''
+        
+        if generated_image_path and os.path.exists(generated_image_path):
+            generated_image_base64 = get_image_base64(generated_image_path)
+            filename = os.path.basename(generated_image_path)
+            generated_image_url = f'/output/{filename}'
+        
         return jsonify({
             'success': result.get('success', False),
             'formatted': formatted,
             'result': result,
-            'clothing_info': clothing_info
+            'clothing_info': clothing_info,
+            'generated_image_path': generated_image_path,
+            'generated_image_url': generated_image_url,
+            'generated_image_base64': generated_image_base64,
+            'image_generation_message': result.get('image_generation_message', '')
         })
         
     except Exception as e:
@@ -1342,11 +1405,33 @@ def tryon_with_image():
         
         formatted = generator.format_tryon_result(result)
         
+        generated_image_path = result.get('generated_image_path', '')
+        generated_image_base64 = ''
+        generated_image_url = ''
+        
+        if generated_image_path and os.path.exists(generated_image_path):
+            generated_image_base64 = get_image_base64(generated_image_path)
+            filename = os.path.basename(generated_image_path)
+            generated_image_url = f'/output/{filename}'
+        
+        clothing_image_url = ''
+        clothing_image_base64 = ''
+        if clothing_image_path and os.path.exists(clothing_image_path):
+            clothing_image_base64 = get_image_base64(clothing_image_path)
+            clothing_filename = os.path.basename(clothing_image_path)
+            clothing_image_url = f'/uploads/{clothing_filename}'
+        
         return jsonify({
             'success': result.get('success', False),
             'formatted': formatted,
             'result': result,
-            'clothing_info': clothing_info
+            'clothing_info': clothing_info,
+            'generated_image_path': generated_image_path,
+            'generated_image_url': generated_image_url,
+            'generated_image_base64': generated_image_base64,
+            'clothing_image_url': clothing_image_url,
+            'clothing_image_base64': clothing_image_base64,
+            'image_generation_message': result.get('image_generation_message', '')
         })
         
     except Exception as e:
