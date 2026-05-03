@@ -30,7 +30,19 @@ class Config:
     
     DEFAULT_IMAGE_PROVIDER = os.getenv("DEFAULT_IMAGE_PROVIDER", "openai")
     
-    ENABLE_IMAGE_GENERATION = os.getenv("ENABLE_IMAGE_GENERATION", "false").lower() == "true"
+    def _should_enable_image_generation():
+        env_value = os.getenv("ENABLE_IMAGE_GENERATION", "")
+        if env_value.lower() == "true":
+            return True
+        if env_value.lower() == "false":
+            return False
+        if os.getenv("OPENAI_API_KEY", ""):
+            return True
+        if os.getenv("STABILITY_API_KEY", ""):
+            return True
+        return False
+    
+    ENABLE_IMAGE_GENERATION = _should_enable_image_generation()
     
     DEFAULT_MODEL_PROVIDER = os.getenv("DEFAULT_MODEL_PROVIDER", "qwen")
     

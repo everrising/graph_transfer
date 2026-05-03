@@ -1,9 +1,11 @@
 import re
 import requests
+import json
 from typing import Dict, Any, Optional, Tuple
 from pathlib import Path
 from urllib.parse import urlparse
 import base64
+import sys
 
 from ai_clients import AIClientFactory, BaseAIClient
 from config import config
@@ -15,8 +17,14 @@ try:
         build_tryon_prompt
     )
     IMAGE_GENERATION_AVAILABLE = True
-except ImportError:
+except ImportError as e:
     IMAGE_GENERATION_AVAILABLE = False
+    print(f"[调试] image_generator 导入失败: {e}")
+
+
+def debug_log(message):
+    print(f"[调试] {message}")
+    sys.stdout.flush()
 
 
 TRYNON_SYSTEM_PROMPT = """你是一位专业的虚拟试穿顾问和时尚设计师。你的任务是根据用户的照片和衣服描述，想象并描述用户穿上这件衣服后的效果。
@@ -75,7 +83,13 @@ TRYON_WITH_IMAGES_PROMPT = """你是一位专业的虚拟试穿顾问和时尚�
 4. 给出搭配建议和改进建议
 """
 
-IMAGE_GENERATION_PROMPT = """你是一位专业的时尚摄影师和图像描述专家。请根据以下信息，生成一个非常详细的图像生成提示词（英文），用于生成人物穿上这件衣服的真实感照片。
+IMAGE_GENERATION_PROMPT_ENHANCED = """你是一位专业的时尚摄影师和图像描述专家。请根据以下信息，生成一个非常详细的英文图像生成提示词。
+
+重要要求：
+- 保持人物的面部特征、发型、肤色
+- 保持人物的姿势和姿态
+- 只改变人物穿的衣服
+- 生成高质量、真实感的照片
 
 人物照片分析结果：
 {person_analysis}
@@ -84,10 +98,10 @@ IMAGE_GENERATION_PROMPT = """你是一位专业的时尚摄影师和图像描述
 {clothing_info}
 
 请生成一个详细的英文提示词，包含以下要素：
-1. 人物的体型、外貌、姿态描述
-2. 衣服的详细描述（颜色、款式、材质、风格）
+1. 人物的详细描述（面部特征、发型、体型、姿势）
+2. 衣服的详细描述（颜色、款式、材质、风格、如何穿着）
 3. 场景和光线设置（工作室灯光、专业摄影）
-4. 画质要求（高分辨率、真实感、细节丰富）
+4. 画质要求（高分辨率、真实感、细节丰富、8K、摄影级）
 5. 构图要求（全身照、自然姿态）
 
 只输出英文提示词，不要包含其他解释。
@@ -99,12 +113,22 @@ class TryOnGenerator:
         self.ai_client = ai_client or AIClientFactory.create_client_with_visual()
         self.image_generator = None
         
+        debug_log(f"IMAGE_GENERATION_AVAILABLE: {IMAGE_GENERATION_AVAILABLE}")
+        debug_log(f"config.ENABLE_IMAGE_GENERATION: {config.ENABLE_IMAGE_GENERATION}")
+        debug_log(f"config.DEFAULT_IMAGE_PROVIDER: {config.DEFAULT_IMAGE_PROVIDER}")
+        debug_log(f"config.OPENAI_API_KEY 已设置: {bool(config.OPENAI_API_KEY)}")
+        debug_log(f"config.STABILITY_API_KEY 已设置: {bool(config.STABILITY_API_KEY)}")
+        
         if IMAGE_GENERATION_AVAILABLE and config.ENABLE_IMAGE_GENERATION:
             try:
+                debug_log("正在初始化图像生成器...")
                 self.image_generator = ImageGeneratorFactory.create_generator()
+                debug_log("图像生成器初始化成功")
             except Exception as e:
-                print(f"图像生成器初始化失败: {e}")
+                debug_log(f"图像生成器初始化失败: {e}")
                 self.image_generator = None
+        else:
+            debug_log("图像生成功能未启用或不可用")
     
     def is_url(self, input_str: str) -> bool:
         try:
@@ -204,7 +228,6 @@ class TryOnGenerator:
                 system_prompt="你是一位专业的服装分析师。请根据描述提取衣服的关键信息。"
             )
             
-            import json
             json_match = re.search(r'\{[\s\S]*\}', response)
             if json_match:
                 try:
@@ -237,18 +260,24 @@ class TryOnGenerator:
             "height_estimate": "",
             "appearance_description": "",
             "posture": "",
+            "hair_color": "",
+            "skin_tone": "",
+            "facial_features": "",
             "raw_response": ""
         }
         
         try:
-            prompt = """请仔细分析这张人物照片，提取以下信息：
+            prompt = """请仔细分析这张人物照片，提取以下详细信息：
 
 1. 性别（男/女/不确定）
-2. 估计年龄范围
-3. 体型描述（瘦弱、标准、健壮、丰满等）
+2. 估计年龄范围（如：20-30岁）
+3. 体型描述（瘦弱、标准、健壮、丰满、苗条等）
 4. 估计身高范围
-5. 外貌特征描述（面部特征、发型等）
-6. 姿态描述（站姿、表情等）
+5. 外貌特征详细描述（面部特征、五官特点）
+6. 发型和发色
+7. 肤色
+8. 姿态描述（站姿、表情、身体朝向）
+9. 当前穿着的衣服描述
 
 请以JSON格式输出：
 {
@@ -256,26 +285,34 @@ class TryOnGenerator:
     "estimated_age": "年龄范围",
     "body_type": "体型",
     "height_estimate": "身高估计",
-    "appearance_description": "外貌描述",
-    "posture": "姿态描述"
+    "appearance_description": "外貌详细描述",
+    "posture": "姿态描述",
+    "hair_color": "发色",
+    "skin_tone": "肤色",
+    "facial_features": "面部特征",
+    "current_clothing": "当前穿着"
 }"""
+            
+            debug_log(f"正在分析人物照片: {person_image_path}")
             
             response = self.ai_client.analyze_image(
                 image_path=person_image_path,
                 prompt=prompt,
-                system_prompt="你是一位专业的人物分析师。请仔细分析照片中的人物特征。"
+                system_prompt="你是一位专业的人物分析师。请仔细分析照片中的人物特征，输出详细的JSON格式分析结果。"
             )
             
             result["raw_response"] = response
+            debug_log(f"人物照片分析响应: {response[:200]}...")
             
-            import json
             json_match = re.search(r'\{[\s\S]*\}', response)
             if json_match:
                 try:
                     parsed = json.loads(json_match.group())
                     result.update(parsed)
                     result["success"] = True
-                except json.JSONDecodeError:
+                    debug_log(f"人物照片解析成功: gender={parsed.get('gender')}, body_type={parsed.get('body_type')}")
+                except json.JSONDecodeError as e:
+                    debug_log(f"JSON解析失败: {e}")
                     result["appearance_description"] = response
                     result["success"] = True
             else:
@@ -283,6 +320,7 @@ class TryOnGenerator:
                 result["success"] = True
             
         except Exception as e:
+            debug_log(f"人物照片分析异常: {e}")
             result["appearance_description"] = f"无法分析人物照片：{str(e)}"
             result["success"] = False
         
@@ -294,27 +332,53 @@ class TryOnGenerator:
         clothing_info: Dict[str, Any]
     ) -> str:
         try:
+            debug_log("正在生成图像提示词...")
+            
             person_desc = json.dumps(person_analysis, ensure_ascii=False, indent=2)
             clothing_desc = json.dumps(clothing_info, ensure_ascii=False, indent=2)
             
-            prompt = IMAGE_GENERATION_PROMPT.format(
+            prompt = IMAGE_GENERATION_PROMPT_ENHANCED.format(
                 person_analysis=person_desc,
                 clothing_info=clothing_desc
             )
             
+            debug_log(f"发送到AI的提示词长度: {len(prompt)}")
+            
             response = self.ai_client.generate_text(
                 prompt=prompt,
-                system_prompt="你是一位专业的图像提示词专家。请生成详细的英文图像生成提示词。",
-                temperature=0.8
+                system_prompt="你是一位专业的图像提示词专家。请生成详细的英文图像生成提示词，强调保持人物特征不变，只改变衣服。",
+                temperature=0.7,
+                max_tokens=500
             )
             
-            return response.strip()
+            generated_prompt = response.strip()
+            debug_log(f"生成的提示词: {generated_prompt[:200]}...")
+            
+            return generated_prompt
         except Exception as e:
+            debug_log(f"提示词生成异常: {e}")
+            
             clothing_name = clothing_info.get("clothing_name", "clothing")
             clothing_color = clothing_info.get("clothing_color", "")
             clothing_style = clothing_info.get("clothing_style", "")
+            clothing_type = clothing_info.get("clothing_type", "")
             
-            return f"A photorealistic full-body photo of a person wearing {clothing_color} {clothing_style} {clothing_name}, professional studio lighting, high quality, detailed, sharp focus, natural pose"
+            person_appearance = person_analysis.get("appearance_description", "")
+            person_gender = person_analysis.get("gender", "person")
+            person_body = person_analysis.get("body_type", "")
+            
+            base_prompt = f"Full body photograph of a {person_gender} person"
+            if person_body:
+                base_prompt += f" with {person_body} body"
+            if clothing_color:
+                base_prompt += f" wearing {clothing_color}"
+            if clothing_style:
+                base_prompt += f" {clothing_style}"
+            base_prompt += f" {clothing_type or clothing_name}"
+            base_prompt += ", professional studio photography, high quality, 8k resolution, photorealistic, detailed, sharp focus, natural lighting"
+            
+            debug_log(f"使用备用提示词: {base_prompt}")
+            return base_prompt
     
     def generate_tryon_image(
         self,
@@ -323,10 +387,19 @@ class TryOnGenerator:
         style: str = "photorealistic"
     ) -> Tuple[bool, str, str]:
         if not self.image_generator:
-            return False, "", "图像生成功能未启用或不可用"
+            msg = "图像生成功能未启用。请检查：\n"
+            msg += "1. 是否配置了图像生成 API 密钥？\n"
+            msg += "   - OPENAI_API_KEY (DALL-E 3)\n"
+            msg += "   - STABILITY_API_KEY (Stability AI)\n"
+            msg += "2. 是否在 .env 中设置了 ENABLE_IMAGE_GENERATION=true？"
+            debug_log(f"图像生成器不可用: {msg}")
+            return False, "", msg
         
         try:
+            debug_log("开始生成试穿图像...")
+            
             image_prompt = self.generate_image_generation_prompt(person_analysis, clothing_info)
+            debug_log(f"图像生成提示词: {image_prompt[:300]}...")
             
             if style == "photorealistic":
                 size = "1024x1792"
@@ -338,15 +411,22 @@ class TryOnGenerator:
                 size = "1024x1024"
                 style_preset = "vivid"
             
+            debug_log(f"图像尺寸: {size}, 风格: {style_preset}")
+            
             success, image_path, message = self.image_generator.generate_image(
                 prompt=image_prompt,
                 size=size,
                 style=style_preset
             )
             
+            debug_log(f"图像生成结果: success={success}, path={image_path}, message={message}")
+            
             return success, image_path, message
             
         except Exception as e:
+            debug_log(f"图像生成异常: {e}")
+            import traceback
+            traceback.print_exc()
             return False, "", f"图像生成失败: {str(e)}"
     
     def generate_tryon_effect(
@@ -365,8 +445,17 @@ class TryOnGenerator:
             "suggestions": [],
             "raw_response": "",
             "generated_image_path": "",
-            "image_generation_message": ""
+            "image_generation_message": "",
+            "image_generation_enabled": config.ENABLE_IMAGE_GENERATION,
+            "image_generator_available": self.image_generator is not None
         }
+        
+        debug_log("=" * 50)
+        debug_log("开始生成试穿效果...")
+        debug_log(f"人物图片路径: {person_image_path}")
+        debug_log(f"衣服描述: {clothing_description[:100]}...")
+        debug_log(f"图像生成启用: {config.ENABLE_IMAGE_GENERATION}")
+        debug_log(f"图像生成器可用: {self.image_generator is not None}")
         
         try:
             additional_info = ""
@@ -408,6 +497,8 @@ class TryOnGenerator:
 
 请用中文回答，语言要生动具体，让用户能够想象自己穿上这件衣服的样子。"""
             
+            debug_log("正在调用视觉AI分析试穿效果...")
+            
             response = self.ai_client.analyze_image(
                 image_path=person_image_path,
                 prompt=prompt,
@@ -420,8 +511,10 @@ class TryOnGenerator:
             if score_match:
                 score = int(score_match.group(1) or score_match.group(2))
                 result["overall_score"] = min(max(score, 1), 10)
+                debug_log(f"解析到评分: {result['overall_score']}")
             else:
                 result["overall_score"] = 7
+                debug_log("未解析到评分，使用默认值 7")
             
             result["visual_description"] = response
             result["success"] = True
@@ -459,14 +552,22 @@ class TryOnGenerator:
                     "可以考虑搭配相应的配饰提升整体效果"
                 ]
             
+            debug_log(f"文字描述生成成功，准备生成图像...")
+            
             if self.image_generator and config.ENABLE_IMAGE_GENERATION:
+                debug_log("=" * 50)
+                debug_log("开始图像生成流程...")
+                
                 person_analysis = self.analyze_person_image(person_image_path)
+                debug_log(f"人物分析成功: {person_analysis.get('success')}")
                 
                 if clothing_info is None:
                     clothing_info = {
                         "clothing_name": clothing_description,
                         "clothing_description": clothing_description
                     }
+                
+                debug_log(f"衣服信息: {json.dumps(clothing_info, ensure_ascii=False)[:200]}")
                 
                 img_success, img_path, img_msg = self.generate_tryon_image(
                     person_analysis=person_analysis,
@@ -475,11 +576,26 @@ class TryOnGenerator:
                 
                 result["generated_image_path"] = img_path
                 result["image_generation_message"] = img_msg
+                result["image_generation_success"] = img_success
+                
+                debug_log(f"图像生成结果: success={img_success}, path={img_path}")
                 
                 if not img_success:
-                    print(f"图像生成警告: {img_msg}")
+                    debug_log(f"图像生成警告: {img_msg}")
+            else:
+                debug_log("跳过图像生成：图像生成器不可用或未启用")
+                if not config.ENABLE_IMAGE_GENERATION:
+                    result["image_generation_message"] = "图像生成功能未启用。请在 .env 文件中配置图像生成 API 密钥（OPENAI_API_KEY 或 STABILITY_API_KEY）以启用图像生成。"
+                else:
+                    result["image_generation_message"] = "图像生成器初始化失败，请检查 API 密钥是否正确。"
+            
+            debug_log("试穿效果生成完成")
+            debug_log("=" * 50)
             
         except Exception as e:
+            debug_log(f"生成试穿效果异常: {e}")
+            import traceback
+            traceback.print_exc()
             result["visual_description"] = f"生成试穿效果时出现错误：{str(e)}"
             result["success"] = False
         
@@ -503,6 +619,8 @@ class TryOnGenerator:
         }
         
         try:
+            debug_log(f"正在分析衣服图片: {clothing_image_path}")
+            
             prompt = """请仔细分析这张衣服图片，提取以下关键信息：
 
 1. 衣服类型（如：T恤、衬衫、连衣裙、外套、裤子、裙子等）
@@ -531,15 +649,17 @@ class TryOnGenerator:
             )
             
             result["raw_response"] = response
+            debug_log(f"衣服图片分析响应: {response[:200]}...")
             
-            import json
             json_match = re.search(r'\{[\s\S]*\}', response)
             if json_match:
                 try:
                     parsed = json.loads(json_match.group())
                     result.update(parsed)
                     result["success"] = True
-                except json.JSONDecodeError:
+                    debug_log(f"衣服图片解析成功: name={parsed.get('clothing_name')}, type={parsed.get('clothing_type')}")
+                except json.JSONDecodeError as e:
+                    debug_log(f"衣服图片JSON解析失败: {e}")
                     result["clothing_description"] = response
                     result["success"] = True
             else:
@@ -550,6 +670,7 @@ class TryOnGenerator:
                 result["clothing_description"] = "上传的衣服"
             
         except Exception as e:
+            debug_log(f"衣服图片分析异常: {e}")
             result["clothing_description"] = f"无法分析衣服图片：{str(e)}"
             result["success"] = False
         
@@ -573,17 +694,27 @@ class TryOnGenerator:
             "raw_response": "",
             "clothing_analysis": {},
             "generated_image_path": "",
-            "image_generation_message": ""
+            "image_generation_message": "",
+            "image_generation_enabled": config.ENABLE_IMAGE_GENERATION,
+            "image_generator_available": self.image_generator is not None
         }
+        
+        debug_log("=" * 50)
+        debug_log("开始使用衣服图片生成试穿效果...")
+        debug_log(f"人物图片: {person_image_path}")
+        debug_log(f"衣服图片: {clothing_image_path}")
         
         try:
             if clothing_info is None:
+                debug_log("正在分析衣服图片...")
                 clothing_info = self.analyze_clothing_image(clothing_image_path)
             
             result["clothing_analysis"] = clothing_info
             
             if clothing_info.get("clothing_description"):
                 clothing_description = clothing_info["clothing_description"]
+            
+            debug_log(f"最终衣服描述: {clothing_description[:100]}...")
             
             additional_info = ""
             
@@ -626,6 +757,8 @@ class TryOnGenerator:
 请用生动的语言描述试穿效果，让用户能够想象自己穿上这件衣服的样子。
 """
             
+            debug_log("正在调用视觉AI分析试穿效果...")
+            
             response = self.ai_client.analyze_image(
                 image_path=person_image_path,
                 prompt=prompt,
@@ -638,6 +771,7 @@ class TryOnGenerator:
             if score_match:
                 score = int(score_match.group(1) or score_match.group(2))
                 result["overall_score"] = min(max(score, 1), 10)
+                debug_log(f"解析到评分: {result['overall_score']}")
             else:
                 result["overall_score"] = 7
             
@@ -677,7 +811,12 @@ class TryOnGenerator:
                     "可以考虑搭配相应的配饰提升整体效果"
                 ]
             
+            debug_log(f"文字描述生成成功，准备生成图像...")
+            
             if self.image_generator and config.ENABLE_IMAGE_GENERATION:
+                debug_log("=" * 50)
+                debug_log("开始图像生成流程...")
+                
                 person_analysis = self.analyze_person_image(person_image_path)
                 
                 img_success, img_path, img_msg = self.generate_tryon_image(
@@ -687,11 +826,26 @@ class TryOnGenerator:
                 
                 result["generated_image_path"] = img_path
                 result["image_generation_message"] = img_msg
+                result["image_generation_success"] = img_success
+                
+                debug_log(f"图像生成结果: success={img_success}, path={img_path}")
                 
                 if not img_success:
-                    print(f"图像生成警告: {img_msg}")
+                    debug_log(f"图像生成警告: {img_msg}")
+            else:
+                debug_log("跳过图像生成：图像生成器不可用或未启用")
+                if not config.ENABLE_IMAGE_GENERATION:
+                    result["image_generation_message"] = "图像生成功能未启用。请在 .env 文件中配置图像生成 API 密钥（OPENAI_API_KEY 或 STABILITY_API_KEY）以启用图像生成。"
+                else:
+                    result["image_generation_message"] = "图像生成器初始化失败，请检查 API 密钥是否正确。"
+            
+            debug_log("试穿效果生成完成")
+            debug_log("=" * 50)
             
         except Exception as e:
+            debug_log(f"生成试穿效果异常: {e}")
+            import traceback
+            traceback.print_exc()
             result["visual_description"] = f"生成试穿效果时出现错误：{str(e)}"
             result["success"] = False
         
@@ -722,13 +876,13 @@ class TryOnGenerator:
         lines.append("")
         
         generated_image = result.get("generated_image_path", "")
-        if generated_image:
-            lines.append("🖼️ 生成的试穿图片：")
+        image_msg = result.get("image_generation_message", "")
+        
+        if generated_image and result.get("image_generation_success"):
+            lines.append("🖼️ 试穿图像已生成！")
             lines.append(f"   图片路径：{generated_image}")
             lines.append("")
-        
-        image_msg = result.get("image_generation_message", "")
-        if image_msg and not generated_image:
+        elif image_msg:
             lines.append(f"ℹ️ 图像生成信息：{image_msg}")
             lines.append("")
         
