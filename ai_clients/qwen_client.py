@@ -1,4 +1,6 @@
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from typing import Optional, Union
 from pathlib import Path
 import json
@@ -14,15 +16,81 @@ class QwenClient(BaseAIClient):
         self.base_url = base_url or config.QWEN_BASE_URL
         self.vision_model = config.QWEN_VISION_MODEL
         self.text_model = config.QWEN_TEXT_MODEL
+        self.session = self._create_session()
         
         if not self.api_key:
             raise ValueError("QWEN_API_KEY is not set")
+    
+    def _create_session(self) -> requests.Session:
+        session = requests.Session()
+        retry_strategy = Retry(
+            total=3,
+            backoff_factor=1,
+            status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=["POST"]
+        )
+        adapter = HTTPAdapter(max_retries=retry_strategy)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
+        return session
     
     def _build_headers(self) -> dict:
         return {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
         }
+    
+    def _make_request(self, url: str, payload: dict, timeout: int = 60) -> dict:
+        try:
+            response = self.session.post(
+                url,
+                headers=self._build_headers(),
+                json=payload,
+                timeout=timeout
+            )
+            response.raise_for_status()
+            return response.json()
+        except requests.exceptions.SSLError as e:
+            raise ConnectionError(
+                f"SSL 连接错误：无法安全连接到 AI 服务器。\n"
+                f"可能的原因：\n"
+                f"1. 网络不稳定\n"
+                f"2. 防火墙或代理设置\n"
+                f"3. SSL 证书问题\n"
+                f"详细错误：{str(e)}"
+            )
+        except requests.exceptions.ConnectionError as e:
+            raise ConnectionError(
+                f"网络连接错误：无法连接到 AI 服务器。\n"
+                f"请检查您的网络连接。\n"
+                f"详细错误：{str(e)}"
+            )
+        except requests.exceptions.Timeout as e:
+            raise TimeoutError(
+                f"请求超时：AI 服务器响应太慢。\n"
+                f"请稍后重试。\n"
+                f"详细错误：{str(e)}"
+            )
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 401:
+                raise PermissionError(
+                    f"API 密钥无效：请检查您的通义千问 API 密钥是否正确。\n"
+                    f"详细错误：{str(e)}"
+                )
+            elif e.response.status_code == 429:
+                raise RuntimeError(
+                    f"请求过于频繁：请稍后再试。\n"
+                    f"详细错误：{str(e)}"
+                )
+            else:
+                raise RuntimeError(
+                    f"HTTP 错误：{e.response.status_code}\n"
+                    f"详细错误：{str(e)}"
+                )
+        except Exception as e:
+            raise RuntimeError(
+                f"请求失败：{str(e)}"
+            )
     
     def generate_text(
         self, 
@@ -42,13 +110,10 @@ class QwenClient(BaseAIClient):
             "max_tokens": kwargs.get("max_tokens", 2000)
         }
         
-        response = requests.post(
+        result = self._make_request(
             f"{self.base_url}/chat/completions",
-            headers=self._build_headers(),
-            json=payload
+            payload
         )
-        response.raise_for_status()
-        result = response.json()
         
         return result["choices"][0]["message"]["content"]
     
@@ -86,13 +151,10 @@ class QwenClient(BaseAIClient):
             "max_tokens": kwargs.get("max_tokens", 1000)
         }
         
-        response = requests.post(
+        result = self._make_request(
             f"{self.base_url}/chat/completions",
-            headers=self._build_headers(),
-            json=payload
+            payload
         )
-        response.raise_for_status()
-        result = response.json()
         
         return result["choices"][0]["message"]["content"]
     
