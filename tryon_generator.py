@@ -21,6 +21,50 @@ TRYNON_SYSTEM_PROMPT = """你是一位专业的虚拟试穿顾问和时尚设计
 5. 用生动的语言描述，让用户能想象自己穿上这件衣服的样子
 """
 
+CLOTHING_IMAGE_ANALYSIS_PROMPT = """你是一位专业的服装分析师。请仔细分析这张衣服图片，提取以下关键信息：
+
+1. 衣服类型（如：T恤、衬衫、连衣裙、外套、裤子、裙子等）
+2. 颜色
+3. 材质
+4. 风格（如：休闲、正式、运动、时尚、复古等）
+5. 适合的季节
+6. 主要特征和设计细节
+
+请以JSON格式输出你的分析结果：
+{
+    "clothing_name": "衣服名称（简短描述）",
+    "clothing_type": "衣服类型",
+    "clothing_color": "颜色",
+    "clothing_material": "材质",
+    "clothing_style": "风格",
+    "suitable_season": "适合季节",
+    "clothing_description": "详细描述（50-100字）",
+    "key_features": ["特征1", "特征2", "特征3"]
+}
+"""
+
+TRYON_WITH_IMAGES_PROMPT = """你是一位专业的虚拟试穿顾问和时尚设计师。现在有两张图片：
+1. 人物照片（全身照）
+2. 衣服照片
+
+请仔细观察这两张图片，想象并描述这个人物穿上这件衣服后的视觉效果。
+
+请详细分析：
+1. 人物的体型特征和气质
+2. 衣服的款式、颜色、风格
+3. 这件衣服是否适合这个人
+4. 穿上后的整体视觉效果
+5. 可能的搭配建议
+
+请用生动的语言描述试穿效果，让用户能够想象自己穿上这件衣服的样子。
+
+输出要求：
+1. 首先给出整体印象评分（1-10分）
+2. 详细描述穿上衣服后的视觉效果
+3. 给出尺码是否合适的判断
+4. 给出搭配建议和改进建议
+"""
+
 
 class TryOnGenerator:
     def __init__(self, ai_client: Optional[BaseAIClient] = None):
@@ -206,6 +250,196 @@ class TryOnGenerator:
                 image_path=person_image_path,
                 prompt=prompt,
                 system_prompt=TRYNON_SYSTEM_PROMPT
+            )
+            
+            result["raw_response"] = response
+            
+            score_match = re.search(r'(\d+)[\s]*分|评分[\s:：]*(\d+)', response)
+            if score_match:
+                score = int(score_match.group(1) or score_match.group(2))
+                result["overall_score"] = min(max(score, 1), 10)
+            else:
+                result["overall_score"] = 7
+            
+            result["visual_description"] = response
+            result["success"] = True
+            
+            if re.search(r'[合适合身正好匹配]', response):
+                result["size_fit"] = "合身"
+            elif re.search(r'[宽大小略大偏松]', response):
+                result["size_fit"] = "偏大"
+            elif re.search(r'[紧小略小偏紧]', response):
+                result["size_fit"] = "偏小"
+            else:
+                result["size_fit"] = "需要根据实际尺码调整"
+            
+            style_keywords = {
+                "适合": "很适合",
+                "搭配": "搭配良好",
+                "协调": "风格协调",
+                "时尚": "时尚感强",
+                "优雅": "优雅大方"
+            }
+            
+            for keyword, desc in style_keywords.items():
+                if keyword in response:
+                    result["style_match"] = desc
+                    break
+            else:
+                result["style_match"] = "效果一般"
+            
+            suggestions = re.findall(r'[建议提示提醒][：:]\s*([^\n。]+)', response)
+            if suggestions:
+                result["suggestions"] = [s.strip() for s in suggestions]
+            else:
+                result["suggestions"] = [
+                    "建议根据实际尺码选择合适的尺寸",
+                    "可以考虑搭配相应的配饰提升整体效果"
+                ]
+            
+        except Exception as e:
+            result["visual_description"] = f"生成试穿效果时出现错误：{str(e)}"
+            result["success"] = False
+        
+        return result
+    
+    def analyze_clothing_image(
+        self,
+        clothing_image_path: str
+    ) -> Dict[str, Any]:
+        result = {
+            "success": False,
+            "clothing_name": "",
+            "clothing_type": "",
+            "clothing_color": "",
+            "clothing_material": "",
+            "clothing_style": "",
+            "suitable_season": "",
+            "clothing_description": "",
+            "key_features": [],
+            "raw_response": ""
+        }
+        
+        try:
+            prompt = """请仔细分析这张衣服图片，提取以下关键信息：
+
+1. 衣服类型（如：T恤、衬衫、连衣裙、外套、裤子、裙子等）
+2. 颜色
+3. 材质
+4. 风格（如：休闲、正式、运动、时尚、复古等）
+5. 适合的季节
+6. 主要特征和设计细节
+
+请以JSON格式输出你的分析结果：
+{
+    "clothing_name": "衣服名称（简短描述）",
+    "clothing_type": "衣服类型",
+    "clothing_color": "颜色",
+    "clothing_material": "材质",
+    "clothing_style": "风格",
+    "suitable_season": "适合季节",
+    "clothing_description": "详细描述（50-100字）",
+    "key_features": ["特征1", "特征2", "特征3"]
+}"""
+            
+            response = self.ai_client.analyze_image(
+                image_path=clothing_image_path,
+                prompt=prompt,
+                system_prompt=CLOTHING_IMAGE_ANALYSIS_PROMPT
+            )
+            
+            result["raw_response"] = response
+            
+            import json
+            json_match = re.search(r'\{[\s\S]*\}', response)
+            if json_match:
+                try:
+                    parsed = json.loads(json_match.group())
+                    result.update(parsed)
+                    result["success"] = True
+                except json.JSONDecodeError:
+                    result["clothing_description"] = response
+                    result["success"] = True
+            else:
+                result["clothing_description"] = response
+                result["success"] = True
+            
+            if not result["clothing_description"]:
+                result["clothing_description"] = "上传的衣服"
+            
+        except Exception as e:
+            result["clothing_description"] = f"无法分析衣服图片：{str(e)}"
+            result["success"] = False
+        
+        return result
+    
+    def generate_tryon_effect_with_clothing_image(
+        self,
+        person_image_path: str,
+        clothing_image_path: str,
+        clothing_description: str,
+        size_analysis: Optional[Dict[str, Any]] = None,
+        clothing_info: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        result = {
+            "success": False,
+            "overall_score": 0,
+            "visual_description": "",
+            "size_fit": "",
+            "style_match": "",
+            "suggestions": [],
+            "raw_response": "",
+            "clothing_analysis": {}
+        }
+        
+        try:
+            additional_info = ""
+            
+            if size_analysis and size_analysis.get("success"):
+                recommended_size = size_analysis.get("recommended_size", "")
+                if recommended_size:
+                    additional_info += f"\n用户推荐尺码：{recommended_size}"
+                
+                analysis = size_analysis.get("analysis", {})
+                if analysis:
+                    body_type = analysis.get("body_type", "")
+                    if body_type:
+                        additional_info += f"\n用户体型：{body_type}"
+            
+            if clothing_info:
+                clothing_type = clothing_info.get("clothing_type", "")
+                clothing_color = clothing_info.get("clothing_color", "")
+                clothing_style = clothing_info.get("clothing_style", "")
+                
+                if clothing_type:
+                    additional_info += f"\n衣服类型：{clothing_type}"
+                if clothing_color:
+                    additional_info += f"\n衣服颜色：{clothing_color}"
+                if clothing_style:
+                    additional_info += f"\n衣服风格：{clothing_style}"
+                
+                result["clothing_analysis"] = clothing_info
+            
+            prompt = f"""请仔细观察这张人物照片，并想象这个人穿上描述中的衣服后的效果。
+
+衣服描述：{clothing_description}
+{additional_info}
+
+请详细分析：
+1. 人物的体型特征和气质
+2. 这件衣服是否适合这个人
+3. 穿上后的整体视觉效果和协调度
+4. 衣服的尺码是否合身
+5. 可能的搭配建议
+6. 整体评分（1-10分）
+
+请用生动的语言描述试穿效果，让用户能够想象自己穿上这件衣服的样子。
+"""
+            
+            response = self.ai_client.analyze_image(
+                image_path=person_image_path,
+                prompt=prompt,
+                system_prompt=TRYON_WITH_IMAGES_PROMPT
             )
             
             result["raw_response"] = response
